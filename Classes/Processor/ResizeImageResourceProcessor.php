@@ -123,7 +123,25 @@ class ResizeImageResourceProcessor implements ResourceProcessorInterface
             $path = $path . self::MIME_TYPE_EXTENSION_MAP[$mimeType];
         }
 
-        $image->save($path, $this->saveOptions);
+        // Vips reads the source lazily from a memory mapped file. Saving directly to the source path truncates
+        // it while it is still being read and crashes PHP with SIGBUS, so save to a sibling file and swap it in.
+        $temporaryPath = sprintf(
+            '%s/%s.resized-%s.%s',
+            dirname($path),
+            pathinfo($path, PATHINFO_FILENAME),
+            bin2hex(random_bytes(8)),
+            pathinfo($path, PATHINFO_EXTENSION)
+        );
+        try {
+            $image->save($temporaryPath, $this->saveOptions);
+            if (!rename($temporaryPath, $path)) {
+                throw new \RuntimeException("Could not replace $path with the resized image");
+            }
+        } finally {
+            if (is_file($temporaryPath)) {
+                unlink($temporaryPath);
+            }
+        }
 
         return $path;
     }
