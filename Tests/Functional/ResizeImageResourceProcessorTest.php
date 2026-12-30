@@ -187,6 +187,36 @@ class ResizeImageResourceProcessorTest extends TestCase
     }
 
     /**
+     * Vips loads lazily from a memory mapped file, so writing the result to the source path truncated
+     * the file while it was still being read and crashed PHP with SIGBUS.
+     *
+     * @test
+     */
+    public function scalesDownLargeJpegImageInPlaceWithVips(): void
+    {
+        if (!class_exists(\Imagine\Vips\Imagine::class) || !extension_loaded('ffi')) {
+            self::markTestSkipped('The vips Imagine driver is required for this test');
+        }
+        $processor = $this->createProcessor();
+        (new \ReflectionClass($processor))->getProperty('imagineService')
+            ->setValue($processor, new \Imagine\Vips\Imagine());
+
+        $path = $this->tempDir . '/source.jpg';
+        $image = imagecreatetruecolor(3840, 2160);
+        for ($x = 0; $x < 3840; $x += 7) {
+            imageline($image, $x, 0, 3840 - $x, 2160, imagecolorallocate($image, $x % 256, 128, 255 - $x % 256));
+        }
+        imagejpeg($image, $path, 95);
+        imagedestroy($image);
+
+        $result = $processor->process($path);
+
+        self::assertSame($path, $result);
+        self::assertSame(['width' => 1920, 'height' => 1080], $this->getImageDimensions($result));
+        self::assertSame([$path], glob($this->tempDir . '/*'));
+    }
+
+    /**
      * @test
      */
     public function scalesExactlyToMaxDimensions(): void

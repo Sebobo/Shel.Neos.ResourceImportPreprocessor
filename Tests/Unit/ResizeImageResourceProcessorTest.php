@@ -164,7 +164,12 @@ class ResizeImageResourceProcessorTest extends TestCase
         $image->expects($this->once())->method('resize')->with(
             $this->callback(fn(Box $box) => $box->getWidth() <= 1920 && $box->getHeight() <= 1080)
         );
-        $image->expects($this->once())->method('save');
+        $image->expects($this->once())->method('save')->willReturnCallback(
+            function (string $path) use (&$image) {
+                file_put_contents($path, 'resized');
+                return $image;
+            }
+        );
 
         $imagine = $this->createMock(ImagineInterface::class);
         $imagine->method('open')->willReturn($image);
@@ -172,7 +177,40 @@ class ResizeImageResourceProcessorTest extends TestCase
         $processor = $this->createProcessor($imagine);
 
         $path = $this->createTestImage(3840, 2160);
-        $processor->process($path);
+        self::assertSame($path, $processor->process($path));
+        self::assertSame('resized', file_get_contents($path));
+    }
+
+    /**
+     * @test
+     */
+    public function keepsTheSourceAndRemovesThePartialFileWhenSavingFails(): void
+    {
+        $size = $this->createMock(BoxInterface::class);
+        $size->method('getWidth')->willReturn(3840);
+        $size->method('getHeight')->willReturn(2160);
+
+        $image = $this->createMock(ImageInterface::class);
+        $image->method('getSize')->willReturn($size);
+        $image->method('save')->willReturnCallback(function (string $path) {
+            file_put_contents($path, 'partial');
+            throw new \Imagine\Exception\RuntimeException('Disk full');
+        });
+
+        $imagine = $this->createMock(ImagineInterface::class);
+        $imagine->method('open')->willReturn($image);
+
+        $path = $this->createTestImage(3840, 2160);
+        $original = file_get_contents($path);
+
+        try {
+            $this->createProcessor($imagine)->process($path);
+            self::fail('Expected the save failure to be rethrown');
+        } catch (\Imagine\Exception\RuntimeException) {
+        }
+
+        self::assertSame($original, file_get_contents($path));
+        self::assertSame([$path], glob($this->tempDir . '/*'));
     }
 
     /**
